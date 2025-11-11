@@ -25,6 +25,7 @@ public interface OrderUseCase {
     Order updateStatus(Long id, OrderStatus status);
 
     String messageFor(OrderStatus status);
-}
 
+    Order removeItem(Long orderId, Long productId, int quantity);
+}
 

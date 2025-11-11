@@ -11,6 +11,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.http.HttpStatus;
 
 import java.net.URI;
 import java.util.List;
@@ -37,11 +39,7 @@ public class OrderController {
         return ResponseEntity.created(location).body(Map.of("message", useCase.messageFor(created.getStatus())));
     }
 
-    @PostMapping(
-            value = "/create",
-            consumes = MediaType.APPLICATION_JSON_VALUE,
-            produces = MediaType.APPLICATION_JSON_VALUE
-    )
+    @PostMapping(value = "/create", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<OrderResponseDto> createOrder(@Valid @RequestBody OrderRequestDto requestDto) {
         log.debug("Incoming order: clientId={}, items={}",
                 requestDto.getClientId(),
@@ -52,9 +50,8 @@ public class OrderController {
     }
 
     @PutMapping("/update/{id}")
-    public ResponseEntity<OrderResponseDto> updateOrder(
-            @PathVariable("id") Long id,
-            @Valid @RequestBody OrderRequestDto requestDto) {
+    public ResponseEntity<OrderResponseDto> updateOrder(@PathVariable("id") Long id,
+                                                        @Valid @RequestBody OrderRequestDto requestDto) {
         var updated = useCase.updateOrder(id, mapper.requestToDomain(requestDto));
         return ResponseEntity.ok(mapper.toResponseDto(updated));
     }
@@ -68,9 +65,7 @@ public class OrderController {
 
     @GetMapping
     public ResponseEntity<List<OrderResponseDto>> listAll() {
-        var orders = useCase.list().stream()
-                .map(mapper::toResponseDto)
-                .toList();
+        var orders = useCase.list().stream().map(mapper::toResponseDto).toList();
         return ResponseEntity.ok(orders);
     }
 
@@ -82,18 +77,32 @@ public class OrderController {
 
     @GetMapping("/filter/status/{status}")
     public ResponseEntity<List<OrderResponseDto>> findByStatus(@PathVariable("status") String status) {
-        var st = OrderStatus.valueOf(status.trim().toUpperCase());
-        var list = useCase.findByStatus(st).stream()
-                .map(mapper::toResponseDto)
-                .toList();
-        return ResponseEntity.ok(list);
+        try {
+            var st = OrderStatus.fromString(status);
+            var list = useCase.findByStatus(st).stream().map(mapper::toResponseDto).toList();
+            return ResponseEntity.ok(list);
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Estado inválido: " + status);
+        }
     }
 
     @PutMapping(value = "/{id}/status", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Map<String, String>> updateStatus(@PathVariable("id") Long id,
                                                             @RequestParam("status") String status) {
-        var st = OrderStatus.valueOf(status.trim().toUpperCase());
-        var updated = useCase.updateStatus(id, st);
-        return ResponseEntity.ok(Map.of("message", useCase.messageFor(updated.getStatus())));
+        try {
+            var st = OrderStatus.fromString(status);
+            var updated = useCase.updateStatus(id, st);
+            return ResponseEntity.ok(Map.of("message", useCase.messageFor(updated.getStatus())));
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Estado inválido: " + status);
+        }
+    }
+
+    @DeleteMapping("/{id}/items/{productId}")
+    public ResponseEntity<OrderResponseDto> removeItem(@PathVariable("id") Long id,
+                                                       @PathVariable("productId") Long productId,
+                                                       @RequestParam("quantity") int quantity) {
+        var updated = useCase.removeItem(id, productId, quantity);
+        return ResponseEntity.ok(mapper.toResponseDto(updated));
     }
 }

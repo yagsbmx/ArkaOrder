@@ -43,7 +43,6 @@ public class OrderService implements OrderUseCase {
                 if (!products.isAvailable(it.productId(), it.quantity())) {
                     throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Stock insuficiente para producto " + it.productId());
                 }
-
                 var price = products.getPrice(it.productId());
                 items.add(OrderItem.builder()
                         .productId(it.productId())
@@ -76,17 +75,14 @@ public class OrderService implements OrderUseCase {
         if (order.getClientId() == null || !users.existsAndActive(order.getClientId())) {
             throw new IllegalArgumentException("User not found or inactive: " + order.getClientId());
         }
-
         computeTotals(order);
         order.setStatus(OrderStatus.PENDING_PAYMENT);
         order.setOrderDate(LocalDateTime.now());
-
         for (OrderItem it : order.getItems()) {
             if (!products.isAvailable(it.getProductId(), it.getQuantity())) {
                 throw new IllegalArgumentException("Insufficient stock for product " + it.getProductId());
             }
         }
-
         var createdOrder = orders.save(order);
         try { carts.completeCartByUserId(order.getClientId()); } catch (Exception ignored) {}
         return createdOrder;
@@ -109,9 +105,7 @@ public class OrderService implements OrderUseCase {
     public Order updateOrder(Long id, Order incoming) {
         Order current = orders.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Order not found: " + id));
-        if (current.getStatus() != OrderStatus.PENDING_PAYMENT) {
-            throw new IllegalStateException("Only PENDING_PAYMENT orders can be edited");
-        }
+        ensurePendingPayment(current);
         if (incoming.getItems() != null && !incoming.getItems().isEmpty()) {
             current.setItems(incoming.getItems());
             computeTotals(current);
@@ -122,6 +116,9 @@ public class OrderService implements OrderUseCase {
     @Override
     @Transactional
     public void deleteOrder(Long id) {
+        Order current = orders.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Order not found: " + id));
+        ensurePendingPayment(current);
         orders.deleteById(id);
     }
 
@@ -135,7 +132,6 @@ public class OrderService implements OrderUseCase {
         if (order.getItems() == null || order.getItems().isEmpty()) {
             throw new IllegalArgumentException("Order must contain at least one item");
         }
-
         BigDecimal total = BigDecimal.ZERO;
         for (OrderItem it : order.getItems()) {
             if (it.getQuantity() == null || it.getQuantity() <= 0) {
@@ -209,4 +205,44 @@ public class OrderService implements OrderUseCase {
         };
     }
 
+    @Transactional
+    @Override
+    public Order removeItem(Long orderId, Long productId, int quantity) {
+        if (quantity <= 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "quantity debe ser > 0");
+        Order current = orders.findById(orderId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Orden no encontrada"));
+        OrderItem item = current.getItems().stream()
+                .filter(i -> i.getProductId().equals(productId))
+                .findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Producto no existe en la orden"));
+        if (quantity > item.getQuantity())
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "quantity mayor al del ítem");
+
+        if (current.getStatus() == OrderStatus.PENDING_PAYMENT) {
+            item.setQuantity(item.getQuantity() - quantity);
+            if (item.getQuantity() == 0) current.getItems().remove(item);
+            computeTotals(current);
+            return orders.update(orderId, current);
+        }
+
+        if (current.getStatus() == OrderStatus.CONFIRMED) {
+            products.incrementStock(productId, quantity);
+            item.setQuantity(item.getQuantity() - quantity);
+            if (item.getQuantity() == 0) current.getItems().remove(item);
+            computeTotals(current);
+            return orders.update(orderId, current);
+        }
+
+        throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "No se puede eliminar ítems cuando la orden está en estado " + current.getStatus());
+    }
+
+    private void ensurePendingPayment(Order current) {
+        if (current.getStatus() != OrderStatus.PENDING_PAYMENT) {
+            throw new ResponseStatusException(
+                HttpStatus.CONFLICT,
+                "Solo se permiten cambios cuando la orden está en PENDING_PAYMENT. Estado actual: " + current.getStatus()
+            );
+        }
+    }
 }
